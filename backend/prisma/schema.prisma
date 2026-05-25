@@ -1,0 +1,390 @@
+// Prisma Schema for Examination Clearance Card Generator System
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum UserRole {
+  SUPER_ADMIN
+  FINANCE_OFFICER
+  TEACHER
+  REGISTRAR
+  EXAM_OFFICER
+  DEPARTMENT_HEAD
+}
+
+enum ClearanceStatus {
+  FULLY_CLEARED
+  PARTIALLY_CLEARED
+  NOT_CLEARED
+  PENDING
+}
+
+enum ApprovalStatus {
+  APPROVED
+  REJECTED
+  PENDING
+  UNDER_REVIEW
+}
+
+enum CardStatus {
+  GENERATED
+  PRINTED
+  EXPORTED
+  DISTRIBUTED
+  ARCHIVED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+// Core Models
+
+model User {
+  id                    String      @id @default(cuid())
+  email                 String      @unique
+  password              String
+  fullName              String
+  role                  UserRole
+  departmentName        String?     // For department heads (Finance, Library, etc.)
+  school                School      @relation(fields: [schoolId], references: [id])
+  schoolId              String
+  profilePicture        String?
+  isActive              Boolean     @default(true)
+  lastLogin             DateTime?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+  
+  // Relations
+  approvals             Clearance[] @relation("ApprovedBy")
+  activityLogs          ActivityLog[]
+  cardsGenerated        ExaminationCard[] @relation("GeneratedBy")
+
+  @@index([schoolId])
+  @@index([role])
+}
+
+model School {
+  id                    String      @id @default(cuid())
+  name                  String
+  registrationNumber    String      @unique
+  email                 String
+  phone                 String
+  address               String
+  city                  String
+  state                 String
+  postalCode            String
+  logo                  String?     // URL to school logo
+  schoolStamp           String?     // URL to school stamp image
+  primaryColor          String      @default("#1E40AF")
+  secondaryColor        String      @default("#F59E0B")
+  
+  isActive              Boolean     @default(true)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  // Relations
+  users                 User[]
+  students              Student[]
+  academicYears         AcademicYear[]
+  classes               Class[]
+  departments           Department[]
+  cardTemplates         CardTemplate[]
+  examinationCards      ExaminationCard[]
+  clearances            Clearance[]
+  activityLogs          ActivityLog[]
+
+  @@fulltext([name, registrationNumber])
+}
+
+model AcademicYear {
+  id                    String      @id @default(cuid())
+  year                  String      // e.g., "2024/2025"
+  startDate             DateTime
+  endDate               DateTime
+  examStart             DateTime
+  examEnd               DateTime
+  isActive              Boolean     @default(true)
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  students              Student[]
+  examinationCards      ExaminationCard[]
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@unique([schoolId, year])
+  @@index([schoolId])
+}
+
+model Class {
+  id                    String      @id @default(cuid())
+  name                  String      // e.g., "Form 4A", "Grade 12 Blue"
+  classCode             String      // e.g., "F4A"
+  level                 Int         // 1-6 for secondary
+  stream                String?     // e.g., "Science", "Arts"
+  capacity              Int         @default(50)
+  classTeacher          String?
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  students              Student[]
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@unique([schoolId, classCode])
+  @@index([schoolId])
+}
+
+model Department {
+  id                    String      @id @default(cuid())
+  name                  String      // Finance, Library, Discipline, Administration, Academic
+  description           String?
+  departmentHead        String?
+  isActive              Boolean     @default(true)
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  clearances            Clearance[]
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
+}
+
+model Student {
+  id                    String      @id @default(cuid())
+  studentId             String      // School-specific student ID
+  emisNumber            String?     // Education Management Information System number
+  firstName             String
+  lastName              String
+  fullName              String      // Cached full name for search
+  gender                Gender
+  dateOfBirth           DateTime?
+  
+  // Contact Information
+  parentName            String?
+  parentPhone           String?
+  parentEmail           String?
+  emergencyContact      String?
+  
+  // Academic Information
+  class                 Class       @relation(fields: [classId], references: [id])
+  classId               String
+  
+  academicYear          AcademicYear @relation(fields: [academicYearId], references: [id])
+  academicYearId        String
+  
+  // Media
+  photoUrl              String?
+  
+  // Status
+  enrollmentStatus      String      @default("ACTIVE") // ACTIVE, INACTIVE, GRADUATED
+  clearanceStatus       ClearanceStatus @default(PENDING)
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  // Relations
+  clearances            Clearance[]
+  examinationCards      ExaminationCard[]
+  imports               StudentImport[]
+  activityLogs          ActivityLog[]
+
+  @@unique([schoolId, studentId])
+  @@index([schoolId])
+  @@index([classId])
+  @@index([academicYearId])
+  @@fulltext([fullName, studentId, emisNumber])
+}
+
+model Clearance {
+  id                    String      @id @default(cuid())
+  student               Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId             String
+  
+  department            Department  @relation(fields: [departmentId], references: [id])
+  departmentId          String
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  status                ApprovalStatus @default(PENDING)
+  comments              String?
+  
+  approvedBy            User?       @relation("ApprovedBy", fields: [approvedByUserId], references: [id])
+  approvedByUserId      String?
+  approvalDate          DateTime?
+  
+  staffSignature        String?     // Digital signature or initials
+  stampImage            String?     // Department stamp
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@unique([studentId, departmentId])
+  @@index([schoolId])
+  @@index([studentId])
+  @@index([departmentId])
+  @@index([status])
+}
+
+model CardTemplate {
+  id                    String      @id @default(cuid())
+  name                  String      // e.g., "Standard 2024", "Premium with Hologram"
+  description           String?
+  
+  // Template Design
+  orientation           String      @default("PORTRAIT") // PORTRAIT, LANDSCAPE
+  width                 Float       @default(85.6)   // mm
+  height                Float       @default(53.98)  // mm
+  
+  // Design JSON - Stores positions, sizes, styles
+  templateJson          String      // JSON object with design elements
+  
+  // Elements to include
+  includeSchoolLogo     Boolean     @default(true)
+  includeStudentPhoto   Boolean     @default(true)
+  includeQRCode         Boolean     @default(true)
+  includeBarcode        Boolean     @default(true)
+  includeWatermark      Boolean     @default(true)
+  includeSecurityStrip  Boolean     @default(false)
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  isActive              Boolean     @default(true)
+  isDefault             Boolean     @default(false)
+  
+  examinationCards      ExaminationCard[]
+  
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@index([schoolId])
+}
+
+model ExaminationCard {
+  id                    String      @id @default(cuid())
+  cardNumber            String      @unique
+  
+  student               Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  studentId             String
+  
+  academicYear          AcademicYear @relation(fields: [academicYearId], references: [id])
+  academicYearId        String
+  
+  template              CardTemplate @relation(fields: [templateId], references: [id])
+  templateId            String
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  // Card Data
+  qrCode                String?     // QR code data URL
+  barcode               String?     // Barcode data URL
+  clearanceStatus       ClearanceStatus
+  
+  // Status
+  status                CardStatus  @default(GENERATED)
+  
+  // File Paths
+  pdfPath               String?
+  imagePath             String?
+  
+  // Generation Info
+  generatedBy           User        @relation("GeneratedBy", fields: [generatedByUserId], references: [id])
+  generatedByUserId     String
+  
+  generatedAt           DateTime    @default(now())
+  printedAt             DateTime?
+  exportedAt            DateTime?
+  
+  // Metadata
+  notes                 String?
+
+  @@index([schoolId])
+  @@index([studentId])
+  @@index([academicYearId])
+  @@index([status])
+}
+
+model StudentImport {
+  id                    String      @id @default(cuid())
+  filename              String
+  totalRecords          Int
+  successfulRecords     Int
+  failedRecords         Int
+  
+  student               Student?    @relation(fields: [studentId], references: [id])
+  studentId             String?
+  
+  school                School      @relation(fields: [schoolId], references: [id])
+  schoolId              String
+  
+  importedAt            DateTime    @default(now())
+  errors                String?     // JSON array of errors
+
+  @@index([schoolId])
+}
+
+model ActivityLog {
+  id                    String      @id @default(cuid())
+  action                String      // CREATE, UPDATE, DELETE, APPROVE, REJECT, etc.
+  entityType            String      // STUDENT, CLEARANCE, CARD, etc.
+  entityId              String
+  
+  user                  User        @relation(fields: [userId], references: [id])
+  userId                String
+  
+  student               Student?    @relation(fields: [studentId], references: [id])
+  studentId             String?
+  
+  school                School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  schoolId              String
+  
+  description           String
+  oldValues             String?     // JSON
+  newValues             String?     // JSON
+  ipAddress             String?
+  
+  createdAt             DateTime    @default(now())
+
+  @@index([schoolId])
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+// Indexes for common queries
+model DashboardCache {
+  id                    String      @id @default(cuid())
+  schoolId              String
+  totalStudents         Int
+  clearedStudents       Int
+  pendingStudents       Int
+  totalCardsGenerated   Int
+  
+  lastUpdated           DateTime    @default(now())
+
+  @@unique([schoolId])
+}
